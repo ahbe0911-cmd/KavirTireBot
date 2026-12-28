@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import { Store } from "./store.mjs";
-import { normalizeSize,parsePrice,parseFeed,statusText,secretFor,route,runBackground } from "./core.mjs";
+import { normalizeSize,parsePrice,parseFeed,statusText,secretFor,route,runBackground,resolveBotConfig } from "./core.mjs";
 function database() {
   const db=new DatabaseSync(":memory:");
   const sql={exec(q,...args){
@@ -93,4 +93,11 @@ test("Telegram delivery failure releases update for retry",async()=>{
 test("lease is atomic, completed updates stay deduplicated",()=>{
   const s=database();assert.equal(s.claimUpdate(1,t),"claimed");assert.equal(s.claimUpdate(1,t+1),"busy");
   assert.equal(s.claimUpdate(1,t+91),"claimed");s.finishUpdate(1);assert.equal(s.claimUpdate(1,t+200),"done");
+});
+
+test("existing Secret alias is resolved without changing the canonical name",()=>{
+  const fakeSecret=env.TELEGRAM_BOT_TOKEN;
+  assert.equal(resolveBotConfig({TOKEN_BINDING_NAME:"legacy_binding",legacy_binding:fakeSecret}).TELEGRAM_BOT_TOKEN,fakeSecret);
+  assert.equal(resolveBotConfig({TOKEN_BINDING_NAME:"legacy_binding",legacy_binding:"ignored",TELEGRAM_BOT_TOKEN:fakeSecret}).TELEGRAM_BOT_TOKEN,fakeSecret);
+  assert.equal(resolveBotConfig({}).TELEGRAM_BOT_TOKEN,undefined);
 });
