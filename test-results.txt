@@ -1,0 +1,14 @@
+test_admin_and_subscriber (test_bot.TestBot.test_admin_and_subscriber) ... ok
+test_auth (test_bot.TestBot.test_auth) ... ok
+test_bad_size (test_bot.TestBot.test_bad_size) ... ok
+test_feed_validation (test_bot.TestBot.test_feed_validation) ... ok
+test_no_false_stock (test_bot.TestBot.test_no_false_stock) ... ok
+test_outbox_dedup (test_bot.TestBot.test_outbox_dedup) ... ok
+test_persian_digits (test_bot.TestBot.test_persian_digits) ... ok
+test_persistent_store (test_bot.TestBot.test_persistent_store) ... ok
+test_stale_status (test_bot.TestBot.test_stale_status) ... ok
+
+----------------------------------------------------------------------
+Ran 9 tests in 0.018s
+
+OK
