@@ -1,0 +1,19 @@
+name: Cloudflare bot tests
+on:
+  push:
+    branches: [cloudflare-v0.2]
+    paths: ['cloudflare/**', '.github/workflows/cloudflare-tests.yml']
+  pull_request:
+    paths: ['cloudflare/**', '.github/workflows/cloudflare-tests.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node --check cloudflare/worker.mjs
+      - run: node --test cloudflare/test.mjs
