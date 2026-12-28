@@ -6,6 +6,7 @@
 ## راه‌اندازی
 1. Worker با نام `kavir-tire-bot` و اتصال Durable Object به نام `BOT_STATE` (کلاس `TireStore`، مهاجرت SQLite اولیه `v1`) سازگار با ماژول‌های این پوشه است.
 2. در Cloudflare > Workers & Pages > kavir-tire-bot > Settings > Variables and Secrets، متغیر HTML یا فایل نسازید؛ Secret به نام `TELEGRAM_BOT_TOKEN` اضافه کنید و توکن BotFather را فقط همان‌جا وارد کنید. هیچ توکن واقعی در مخزن قرار ندهید.
+   اگر Secret موجود از قبل نام دیگری دارد، `TOKEN_BINDING_NAME` می‌تواند فقط نام آن متغیر باشد (نه خود توکن).
 3. `PUBLIC_URL` باید نشانی HTTPS همین Worker باشد. `PUBLIC_BOT=0` به معنای خصوصی بودن پیش‌فرض است.
 4. پس از ذخیره و Deploy کردن Secret، نشانی `/health` را باز کنید. این کار فعال‌سازی Alarm را زمان‌بندی می‌کند؛ Worker با Bot API به صورت امن Webhook را ثبت می‌کند. وضعیت `telegram: ok` نشانه ثبت موفق است. اگر Webhook دیگری وجود دارد آن را بدون بررسی و مجوز پاک نمی‌کند.
 5. در تلگرام به ربات ساخته‌شده با BotFather فرمان `/myid` بدهید. شناسه عددی را در Cloudflare به صورت متغیر `ADMIN_IDS` وارد کنید. با `/start` منوی فارسی را آزمایش کنید.
