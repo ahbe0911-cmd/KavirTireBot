@@ -21,6 +21,25 @@ export function parsePrice(v) {
   return +s;
 }
 const validStatus=v=>Object.hasOwn(LABEL,v);
+const STATUS_ALIASES=new Map([["available","available"],["unavailable","unavailable"],["unknown","unknown"],["موجود","available"],["ناموجود","unavailable"],["نامشخص","unknown"]]);
+export function parseBulkReport(value) {
+  const lines=String(value).trim().split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+  if(!lines.length||lines.length>20)throw new InputError("هر گزارش باید شامل ۱ تا ۲۰ خط باشد.");
+  const seen=new Set();
+  return lines.map((line,i)=>{
+    try {
+      const parts=line.split(/\s+/);
+      if(parts.length<2||parts.length>3)throw new InputError("قالب: سایز وضعیت [قیمت]");
+      const size=normalizeSize(parts[0]),status=STATUS_ALIASES.get(parts[1].toLowerCase());
+      if(!status)throw new InputError("وضعیت باید موجود، ناموجود یا نامشخص باشد.");
+      if(seen.has(size))throw new InputError("سایز تکراری است.");
+      seen.add(size);
+      const price=parsePrice(parts[2]);
+      if(price!==null&&status!=="available")throw new InputError("قیمت را فقط برای موجود ثبت کنید.");
+      return [size,status,price];
+    }catch(err){if(err instanceof InputError)throw new InputError("خط "+(i+1)+": "+err.message);throw err;}
+  });
+}
 const priceText=v=>Number(v).toLocaleString("fa-IR")+" تومان";
 const tehranFormatter=new Intl.DateTimeFormat("fa-IR",{timeZone:"Asia/Tehran",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
 const timeText=ts=>tehranFormatter.format(new Date(ts*1000));
@@ -34,6 +53,11 @@ const btn=(text,data,url)=>url?{text,url}:{text,callback_data:data};
 const markup=(...rows)=>({inline_keyboard:rows});
 const MENU=markup([btn("🔎 موجودی سایزها","stock"),btn("🔔 اعلان‌های من","watches")],
   [btn("➕ انتخاب سایز","pick"),btn("🛒 فروشگاه رسمی",null,SHOP)],[btn("ℹ️ راهنمای خرید","help")]);
+const ADMIN_MENU=markup(...MENU.inline_keyboard,[btn("🛠 مدیریت موجودی","admin")]);
+const ADMIN_PANEL=markup([btn("⚡ ثبت سریع موجودی","admin_pick"),btn("📋 گزارش‌ها","stock")],
+  [btn("🧾 ورود چند سایز","admin_bulk"),btn("🧪 تست اعلان","admin_test")],
+  [btn("🛒 بررسی فروشگاه رسمی",null,SHOP)],[btn("🏠 منو","menu")]);
+const BULK_HELP="🧾 برای ثبت هم‌زمان چند سایز، فرمان زیر را با اطلاعات واقعی فروشگاه جایگزین و ارسال کنید. قیمت فقط برای وضعیت موجود، به تومان و اختیاری است. هیچ نمونه‌ای به‌صورت پیش‌فرض ثبت نمی‌شود.\n\n/report\n185/65R14 موجود 2500000\n195/60R15 ناموجود\n205/55R16 نامشخص";
 const inputIds=v=>new Set(String(v||"").split(",").map(x=>x.trim()).filter(x=>/^\d{1,16}$/.test(x)));
 const asUserId=x=>Number.isSafeInteger(x)&&x>0?String(x):null;
 const validToken=t=>typeof t==="string"&&/^\d{5,20}:[A-Za-z0-9_-]{25,100}$/.test(t);
@@ -101,7 +125,7 @@ export async function handleUpdate(upd,env,store,call) {
   const match=/^(\S+)(?:\s+([\s\S]*))?$/.exec(text);
   const command=match[1].split("@")[0].toLowerCase(),args=match[2]||"";
   const admins=inputIds(env.ADMIN_IDS),allowed=inputIds(env.ALLOWED_USER_IDS),isAdmin=admins.has(uid);
-  const send=(message,keyboard=MENU)=>call("sendMessage",{chat_id:chat,text:message,
+  const send=(message,keyboard=isAdmin?ADMIN_MENU:MENU)=>call("sendMessage",{chat_id:chat,text:message,
     link_preview_options:{is_disabled:true},...(keyboard?{reply_markup:keyboard}:{})});
   if(command==="/myid") {await send("شناسه تلگرام شما: "+uid,null);return;}
   if(command==="/forget") {await store.forget(chat);await send("تمام اشتراک‌ها و اعلان‌های در انتظار شما حذف شد.",null);return;}
@@ -137,9 +161,41 @@ export async function handleUpdate(upd,env,store,call) {
     } else if(command==="/unwatch"||command.startsWith("unwatch:")) {
       const size=normalizeSize(command==="/unwatch"?args:command.slice(8));
       await store.unwatch(chat,size);await showWatches();
-    } else if(command==="/admin"&&isAdmin) {
+    } else if(["/admin","admin"].includes(command)&&isAdmin) {
       const meta=await store.getMeta();
-      await send("🛠 مدیریت\n\n/set 185/65R14 available 2500000\n/set 185/65R14 unavailable\n/set 185/65R14 unknown\n\nقیمت اختیاری و به تومان؛ فقط گزارش واقعی ثبت کنید.\nمنبع خودکار: "+(env.STOCK_FEED_URL?meta.feed_state||"waiting":"disabled"));
+      await send("🛠 مدیریت موجودی | کافی نت جوان\n\nثبت سریع، ورود گروهی و آزمایش اعلان\nمنبع خودکار: "+(env.STOCK_FEED_URL?meta.feed_state||"waiting":"غیرفعال")+"\n\nفقط پس از مشاهده واقعی موجودی در منبع مجاز، گزارش ثبت کنید.",ADMIN_PANEL);
+    } else if(command==="admin_pick"&&isAdmin) {
+      const sizes=[...new Set([...SIZES,...(await store.stocks()).map(r=>r.size),...await store.watches(chat)])].sort().slice(0,24);
+      const rows=[];
+      for(let i=0;i<sizes.length;i+=2)rows.push(sizes.slice(i,i+2).map(size=>btn(size,"admin_size:"+size)));
+      await send("سایز مورد بررسی را انتخاب کنید. برای سایر سایزها از /set یا ورود گروهی استفاده کنید.",markup(...rows,[btn("↩️ مدیریت","admin")]));
+    } else if(command.startsWith("admin_size:")&&isAdmin&&cb) {
+      const size=normalizeSize(command.slice("admin_size:".length));
+      await send("سایز: "+size+"\n"+statusText(size,await store.stock(size))+"\nوضعیت واقعی مشاهده‌شده را انتخاب کنید.",
+        markup([btn("🟢 موجود","admin_status:"+size+":available"),btn("🔴 ناموجود","admin_status:"+size+":unavailable")],
+          [btn("⚪ نامشخص","admin_status:"+size+":unknown")],[btn("↩️ انتخاب سایز","admin_pick")]));
+    } else if(command.startsWith("admin_status:")&&isAdmin&&cb) {
+      const [,sizeRaw,status]=command.split(":");
+      const size=normalizeSize(sizeRaw);
+      if(!validStatus(status))throw new InputError("وضعیت نامعتبر");
+      await send("تأیید گزارش دستی\nسایز: "+size+"\nوضعیت: "+LABEL[status]+"\nثبت بدون قیمت. این گزارش ممکن است برای مشترکان اعلان ارسال کند؛ فقط اگر واقعاً مشاهده کرده‌اید تأیید کنید.\nبرای ثبت قیمت: /set "+size+" "+status+" [قیمت]",
+        markup([btn("✅ تأیید ثبت","admin_apply:"+size+":"+status+":"+now())],[btn("لغو","admin")]));
+    } else if(command.startsWith("admin_apply:")&&isAdmin&&cb) {
+      const [,sizeRaw,status,when]=command.split(":");
+      const size=normalizeSize(sizeRaw),created=Number(when),t=now();
+      if(!validStatus(status)||!Number.isSafeInteger(created)||created>t||t-created>180)
+        throw new InputError("تأیید منقضی شده است؛ دوباره از مدیریت شروع کنید.");
+      await store.updateMany([[size,status,null]],"گزارش دستی مدیر",t);
+      await send("✅ گزارش ثبت شد.\n"+statusText(size,await store.stock(size)),ADMIN_PANEL);
+    } else if(command==="admin_bulk"&&isAdmin) {
+      await send(BULK_HELP,ADMIN_PANEL);
+    } else if(command==="/report"&&isAdmin) {
+      if(!args.trim()){await send(BULK_HELP,ADMIN_PANEL);return;}
+      const entries=parseBulkReport(args);
+      await store.updateMany(entries,"گزارش دستی مدیر",now());
+      await send("✅ "+entries.length+" گزارش ثبت شد.\n"+entries.map(([size,state,price])=>size+" — "+LABEL[state]+(price?" | "+priceText(price):"")).join("\n"),ADMIN_PANEL);
+    } else if(["/testalert","admin_test"].includes(command)&&isAdmin) {
+      await send("🧪 پیام آزمایشی اعلان | کافی نت جوان\n✅ ارسال پیام تلگرام فعال است.\nاین پیام آزمایشی است و هیچ موجودی واقعی ثبت یا اعلام نشده است.",ADMIN_PANEL);
     } else if(command==="/set"&&isAdmin) {
       const a=args.trim().split(/\s+/);
       if((a.length!==2&&a.length!==3)||!validStatus(a[1])) throw new InputError("قالب: /set 185/65R14 available 2500000");
@@ -227,7 +283,7 @@ export async function route(request,env,store,arm,fetcher=fetch) {
       const fingerprint=tokenReady?hex(await sha("kavir-registration-v1:"+env.TELEGRAM_BOT_TOKEN)):"";
       const state=!tokenReady?"token_required":meta.webhook_fingerprint===fingerprint?meta.webhook_state||"pending":"pending";
       const live=state==="ok"&&now()-Number(meta.webhook_checked||0)<2400;
-      return json({service:"kavir-tire-assistant",version:"0.2.0-cloudflare",storage:"sqlite",telegram:live?"ok":state==="ok"?"awaiting_check":state,
+      return json({service:"kavir-tire-assistant",version:"0.3.0-cloudflare",storage:"sqlite",telegram:live?"ok":state==="ok"?"awaiting_check":state,
         admin_configured:inputIds(env.ADMIN_IDS).size>0,stock_source:env.STOCK_FEED_URL?meta.feed_state||"waiting":"disabled"});
     } catch {return json({service:"kavir-tire-assistant",storage:"unavailable"},503);}
   }
