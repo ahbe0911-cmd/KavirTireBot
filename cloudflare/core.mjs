@@ -37,6 +37,15 @@ const MENU=markup([btn("🔎 موجودی سایزها","stock"),btn("🔔 اع�
 const inputIds=v=>new Set(String(v||"").split(",").map(x=>x.trim()).filter(x=>/^\d{1,16}$/.test(x)));
 const asUserId=x=>Number.isSafeInteger(x)&&x>0?String(x):null;
 const validToken=t=>typeof t==="string"&&/^\d{5,20}:[A-Za-z0-9_-]{25,100}$/.test(t);
+// Keep the canonical Secret name, but support a configured existing Secret binding
+// without reading, copying, renaming or exposing the actual value.
+export function resolveBotConfig(env) {
+  const alias=typeof env.TOKEN_BINDING_NAME==="string"?env.TOKEN_BINDING_NAME:"";
+  return {TELEGRAM_BOT_TOKEN:env.TELEGRAM_BOT_TOKEN||(alias?env[alias]:undefined),
+    PUBLIC_URL:env.PUBLIC_URL,PUBLIC_BOT:env.PUBLIC_BOT,ADMIN_IDS:env.ADMIN_IDS,
+    ALLOWED_USER_IDS:env.ALLOWED_USER_IDS,STOCK_FEED_URL:env.STOCK_FEED_URL};
+}
+
 const sha=async s=>new Uint8Array(await crypto.subtle.digest("SHA-256",encoder.encode(s)));
 const hex=b=>Array.from(b,x=>x.toString(16).padStart(2,"0")).join("");
 export const secretFor=async token=>hex(await sha("kavir-telegram-webhook-v1:"+token));
