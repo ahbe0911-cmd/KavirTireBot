@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import { Store } from "./store.mjs";
-import { normalizeSize,parsePrice,parseFeed,statusText,secretFor,route,runBackground,resolveBotConfig } from "./core.mjs";
+import { normalizeSize,parsePrice,parseFeed,parseBulkReport,statusText,secretFor,route,runBackground,resolveBotConfig } from "./core.mjs";
 function database() {
   const db=new DatabaseSync(":memory:");
   const sql={exec(q,...args){
@@ -100,4 +100,44 @@ test("existing Secret alias is resolved without changing the canonical name",()=
   assert.equal(resolveBotConfig({TOKEN_BINDING_NAME:"legacy_binding",legacy_binding:fakeSecret}).TELEGRAM_BOT_TOKEN,fakeSecret);
   assert.equal(resolveBotConfig({TOKEN_BINDING_NAME:"legacy_binding",legacy_binding:"ignored",TELEGRAM_BOT_TOKEN:fakeSecret}).TELEGRAM_BOT_TOKEN,fakeSecret);
   assert.equal(resolveBotConfig({}).TELEGRAM_BOT_TOKEN,undefined);
+});
+
+const callback=(n,id,data)=>({update_id:n,callback_query:{id:"cb"+n,from:{id},message:{chat:{id,type:"private"}},data}});
+test("admin menu contains quick report, multi-report and safe test",async()=>{
+  const s=database(),calls=[],f=fake(calls);
+  await requestUpdate(s,upd(20,10,"/admin"),env,f);
+  const keyboard=calls.at(-1).data.reply_markup.inline_keyboard.flat();
+  assert.ok(keyboard.some(x=>x.callback_data==="admin_pick"));
+  assert.ok(keyboard.some(x=>x.callback_data==="admin_bulk"));
+  await requestUpdate(s,callback(21,10,"admin_test"),env,f);
+  assert.match(calls.at(-1).data.text,/آزمایشی/);assert.equal(s.stocks().length,0);
+});
+test("quick reporting requires explicit confirmation, stale confirmation rejected",async()=>{
+  const s=database(),calls=[],f=fake(calls),size="185/65R14";
+  await requestUpdate(s,callback(30,10,"admin_status:"+size+":available"),env,f);
+  assert.equal(s.stock(size),null);
+  const confirm=calls.at(-1).data.reply_markup.inline_keyboard.flat().find(x=>x.callback_data.startsWith("admin_apply:"));
+  assert.ok(confirm);
+  await requestUpdate(s,callback(31,10,confirm.callback_data),env,f);
+  assert.equal(s.stock(size).status,"available");
+  await requestUpdate(s,callback(32,10,"admin_apply:"+size+":unavailable:"+(t-500)),env,f);
+  assert.equal(s.stock(size).status,"available");assert.match(calls.at(-1).data.text,/منقضی/);
+});
+test("batch reports support Persian and reject duplicate or invalid rows",async()=>{
+  assert.deepEqual(parseBulkReport("۱۸۵/۶۵R۱۴ موجود ۲٬۵۰۰٬۰۰۰\n195/60R15 ناموجود"),[["185/65R14","available",2500000],["195/60R15","unavailable",null]]);
+  assert.throws(()=>parseBulkReport("185/65R14 موجود\n185/65R14 ناموجود"));
+  assert.throws(()=>parseBulkReport("185/65R14 ناموجود 5000"));
+  const s=database(),calls=[],f=fake(calls);
+  await requestUpdate(s,upd(40,10,"/report\n185/65R14 موجود 2500000\n195/60R15 نامعتبر"),env,f);
+  assert.equal(s.stocks().length,0);
+  await requestUpdate(s,upd(41,10,"/report\n185/65R14 موجود 2500000\n195/60R15 ناموجود"),env,f);
+  assert.equal(s.stock("185/65R14").price,2500000);assert.equal(s.stock("195/60R15").status,"unavailable");
+});
+test("ordinary authorized users cannot submit manual inventory or use admin callbacks",async()=>{
+  const s=database(),calls=[],f=fake(calls),e={...env,ALLOWED_USER_IDS:"30"};
+  await requestUpdate(s,upd(50,30,"/report\n185/65R14 موجود"),e,f);
+  await requestUpdate(s,callback(51,30,"admin_apply:185/65R14:available:"+t),e,f);
+  assert.equal(s.stocks().length,0);
+  await requestUpdate(s,upd(52,30,"/start"),e,f);
+  assert.ok(!calls.at(-1).data.reply_markup.inline_keyboard.flat().some(x=>x.callback_data==="admin"));
 });
