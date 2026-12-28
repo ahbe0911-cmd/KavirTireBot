@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { Store } from "./store.mjs";
-import { route,runBackground } from "./core.mjs";
+import { route,runBackground,resolveBotConfig } from "./core.mjs";
 
 // One coordination object per bot, not shared with other applications.
 export class TireStore extends DurableObject {
@@ -20,15 +20,15 @@ export class TireStore extends DurableObject {
   finishUpdate(id){this.store.finishUpdate(id);}
   releaseUpdate(id){this.store.releaseUpdate(id);}
   async arm(){
-    if(!this.env.TELEGRAM_BOT_TOKEN)return;
+    if(!resolveBotConfig(this.env).TELEGRAM_BOT_TOKEN)return;
     const scheduled=await this.ctx.storage.getAlarm();
     if(scheduled===null)await this.ctx.storage.setAlarm(Date.now()+1500);
   }
   async alarm(){
-    if(!this.env.TELEGRAM_BOT_TOKEN)return;
+    if(!resolveBotConfig(this.env).TELEGRAM_BOT_TOKEN)return;
     // Persist the next wake-up before external requests; retry even after interruptions.
     await this.ctx.storage.setAlarm(Date.now()+60000);
-    try {await runBackground(this.env,this.store);}
+    try {await runBackground(resolveBotConfig(this.env),this.store);}
     catch{console.warn(JSON.stringify({event:"background_failed"}));}
   }
 }
@@ -38,6 +38,6 @@ export default {
     const pathname=new URL(request.url).pathname;
     if(!["/","/health","/telegram/webhook"].includes(pathname))return new Response("Not found",{status:404});
     const store=env.BOT_STATE.getByName("kavir-tire-bot-v1");
-    return route(request,env,store,()=>store.arm());
+    return route(request,resolveBotConfig(env),store,()=>store.arm());
   }
 };
